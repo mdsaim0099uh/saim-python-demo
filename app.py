@@ -12,8 +12,7 @@ CORS(
     app,
     resources={
         r"/api/*": {
-            "origins": "https://mdsaim0099.github.io"
-        }
+            "origins": "https://mdsaim0099uh.github.io"
     },
     allow_headers=["Content-Type", "X-Control-Token"],
     methods=["GET", "POST", "OPTIONS"]
