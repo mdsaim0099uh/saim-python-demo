@@ -1,15 +1,27 @@
 import os
 import threading
-import time
 from datetime import datetime, timezone
 from collections import deque
 
 from flask import Flask, jsonify, request
+from flask_cors import CORS
 
 app = Flask(__name__)
 
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": "https://mdsaim0099.github.io"
+        }
+    },
+    allow_headers=["Content-Type", "X-Control-Token"],
+    methods=["GET", "POST", "OPTIONS"]
+)
+
 logs = deque(maxlen=100)
 running = False
+worker_stop = None
 lock = threading.Lock()
 
 
@@ -18,24 +30,27 @@ def add_log(message):
     logs.append(f"[{timestamp}] {message}")
 
 
-def demo_task():
-    global running
+def demo_task(stop_event):
+    global running, worker_stop
+
     add_log("Demo task started")
 
-    while True:
-        with lock:
-            if not running:
-                break
-
+    while not stop_event.wait(10):
         add_log("Demo task is active")
-        time.sleep(10)
 
     add_log("Demo task stopped")
+
+    with lock:
+        if worker_stop is stop_event:
+            running = False
+            worker_stop = None
 
 
 def authorized():
     token = os.environ.get("CONTROL_TOKEN", "")
-    return bool(token) and request.headers.get("X-Control-Token") == token
+    return bool(token) and (
+        request.headers.get("X-Control-Token") == token
+    )
 
 
 @app.route("/")
@@ -67,7 +82,7 @@ def get_logs():
 
 @app.route("/api/start", methods=["POST"])
 def start():
-    global running
+    global running, worker_stop
 
     if not authorized():
         return jsonify({"error": "Unauthorized"}), 401
@@ -76,22 +91,32 @@ def start():
         if running:
             return jsonify({"status": "Already running"})
 
+        event = threading.Event()
+        worker_stop = event
         running = True
 
-    threading.Thread(target=demo_task, daemon=True).start()
-    add_log("Start requested")
+    threading.Thread(
+        target=demo_task,
+        args=(event,),
+        daemon=True
+    ).start()
 
+    add_log("Start requested")
     return jsonify({"status": "Started"})
 
 
 @app.route("/api/stop", methods=["POST"])
 def stop():
-    global running
+    global running, worker_stop
 
     if not authorized():
         return jsonify({"error": "Unauthorized"}), 401
 
     with lock:
+        if worker_stop:
+            worker_stop.set()
+            worker_stop = None
+
         running = False
 
     add_log("Stop requested")
@@ -100,22 +125,26 @@ def stop():
 
 @app.route("/api/restart", methods=["POST"])
 def restart():
-    global running
+    global running, worker_stop
 
     if not authorized():
         return jsonify({"error": "Unauthorized"}), 401
 
     with lock:
-        running = False
+        if worker_stop:
+            worker_stop.set()
 
-    time.sleep(0.3)
-
-    with lock:
+        event = threading.Event()
+        worker_stop = event
         running = True
 
-    threading.Thread(target=demo_task, daemon=True).start()
-    add_log("Restart requested")
+    threading.Thread(
+        target=demo_task,
+        args=(event,),
+        daemon=True
+    ).start()
 
+    add_log("Restart requested")
     return jsonify({"status": "Restarted"})
 
 
